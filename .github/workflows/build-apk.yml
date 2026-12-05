@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -26,13 +27,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      - name: Build APK
+        working-directory: BionicArmJoystick_Android_RPi4_GitHubBuild
         run: gradle :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BionicArmJoystick-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-อันนี้หรอ
+          path: BionicArmJoystick_Android_RPi4_GitHubBuild/app/build/outputs/apk/debug/app-debug.apk
