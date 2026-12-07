@@ -1,197 +1,140 @@
 
-import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
-
+#!/usr/bin/env python3
+import socket
+import subprocess
 import board
 import busio
 from adafruit_pca9685 import PCA9685
 
-# -------------------------------
-# PCA9685 SETTINGS
-# -------------------------------
+# Bluetooth Classic SPP
+RFCOMM_CHANNEL = 1
+SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
 
-I2C_ADDRESS = 0x40
+# PCA9685
 PWM_FREQUENCY = 50
+UPPER_CHANNEL = 0  # นิ้วกลาง + นิ้วนาง
+LOWER_CHANNEL = 1  # เอ็นทั้ง 5 นิ้ว
 
-UPPER_SERVO_CHANNEL = 0  # เซอร์โวบน: นิ้วกลาง + นิ้วนาง
-LOWER_SERVO_CHANNEL = 1  # เซอร์โวล่าง: ดึงเอ็นทั้ง 5 นิ้ว
-
-# -------------------------------
-# SERVO CALIBRATION
-# ปรับค่าหลังทดสอบกลไกโดยไม่มีโหลด
-# -------------------------------
-
+# ค่าทดลองเบื้องต้น ต้องปรับเทียบกับกลไกจริง
 UPPER_MIN_US = 1400
 UPPER_MAX_US = 1600
-
 LOWER_MIN_US = 1400
 LOWER_MAX_US = 1600
 
-# กลับทิศการหมุนได้โดยเปลี่ยนเป็น True
 UPPER_REVERSE = False
 LOWER_REVERSE = False
 
-# -------------------------------
-# WIFI SERVER
-# -------------------------------
+# เริ่มต้นที่ 100% ต้องปรับตามทิศและระยะดึงจริง
+ILY_POSITION = 100
+OPEN_POSITION = 100
 
-SERVER_PORT = 8000
-
-# -------------------------------
-# INITIALIZE PCA9685
-# -------------------------------
-
+# เริ่มต้น PCA9685
 i2c = busio.I2C(board.SCL, board.SDA)
 pca = PCA9685(i2c)
 pca.frequency = PWM_FREQUENCY
 
-# ปิดสัญญาณเซอร์โวเมื่อเริ่มโปรแกรม
-pca.channels[UPPER_SERVO_CHANNEL].duty_cycle = 0
-pca.channels[LOWER_SERVO_CHANNEL].duty_cycle = 0
-
-# จำค่าล่าสุดที่ได้รับ
-last_position = {
-    "upper": None,
-    "lower": None
-}
+pca.channels[UPPER_CHANNEL].duty_cycle = 0
+pca.channels[LOWER_CHANNEL].duty_cycle = 0
 
 
-def percent_to_pulse(percent, minimum, maximum, reverse=False):
+def set_servo(channel, percent, min_us, max_us, reverse=False):
     percent = max(0, min(100, float(percent)))
 
     if reverse:
         percent = 100 - percent
 
-    return minimum + (maximum - minimum) * percent / 100
-
-
-def set_servo(channel, pulse_us):
+    pulse_us = min_us + (max_us - min_us) * percent / 100
     period_us = 1000000 / PWM_FREQUENCY
-    duty = int((pulse_us / period_us) * 65535)
+    duty = int(pulse_us / period_us * 65535)
 
-    duty = max(0, min(65535, duty))
     pca.channels[channel].duty_cycle = duty
 
 
-def move_hand(upper=None, lower=None):
+def handle_command(command):
+    command = command.strip().upper()
 
-    if upper is not None:
-        pulse = percent_to_pulse(
-            upper,
+    if command == "P:ILY":
+        set_servo(
+            UPPER_CHANNEL,
+            ILY_POSITION,
             UPPER_MIN_US,
             UPPER_MAX_US,
             UPPER_REVERSE
         )
-        set_servo(UPPER_SERVO_CHANNEL, pulse)
-        last_position["upper"] = float(upper)
+        print("ILY: CH0 activated", flush=True)
+        return "OK:ILY"
 
-    if lower is not None:
-        pulse = percent_to_pulse(
-            lower,
+    if command == "P:OPEN":
+        set_servo(
+            LOWER_CHANNEL,
+            OPEN_POSITION,
             LOWER_MIN_US,
             LOWER_MAX_US,
             LOWER_REVERSE
         )
-        set_servo(LOWER_SERVO_CHANNEL, pulse)
-        last_position["lower"] = float(lower)
+        print("OPEN: CH1 activated", flush=True)
+        return "OK:OPEN"
+
+    return "ERR:UNKNOWN"
 
 
-class HandServer(BaseHTTPRequestHandler):
+def main():
+    # ลงทะเบียน Bluetooth Serial Port service
+    subprocess.run(
+        ["sdptool", "add", "--channel",
+         str(RFCOMM_CHANNEL), "SP"],
+        check=True
+    )
 
-    def send_json(self, status, data):
-        body = json.dumps(data).encode("utf-8")
+    server = socket.socket(
+        socket.AF_BLUETOOTH,
+        socket.SOCK_STREAM,
+        socket.BTPROTO_RFCOMM
+    )
 
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
-        self.wfile.write(body)
+    server.bind(("", RFCOMM_CHANNEL))
+    server.listen(1)
 
-    def do_OPTIONS(self):
-        self.send_json(200, {"ok": True})
+    print("BIONIC HAND BLUETOOTH READY", flush=True)
+    print("Waiting for Android...", flush=True)
 
-    def do_GET(self):
+    try:
+        while True:
+            client, address = server.accept()
+            print("Connected:", address, flush=True)
 
-        if self.path == "/status":
-            self.send_json(200, {
-                "ok": True,
-                "position": last_position
-            })
-        else:
-            self.send_json(404, {"error": "Not found"})
+            with client:
+                buffer = b""
 
-    def do_POST(self):
+                while True:
+                    data = client.recv(128)
 
-        if self.path == "/move":
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-                data = json.loads(self.rfile.read(length))
+                    if not data:
+                        break
 
-                upper = data.get("upper")
-                lower = data.get("lower")
+                    buffer += data
 
-                if upper is None and lower is None:
-                    raise ValueError("No servo command")
+                    while b"\n" in buffer:
+                        line, buffer = buffer.split(b"\n", 1)
 
-                if upper is not None:
-                    upper = float(upper)
-                    if not 0 <= upper <= 100:
-                        raise ValueError("upper must be 0-100")
+                        command = line.decode(
+                            "utf-8"
+                        ).strip()
 
-                if lower is not None:
-                    lower = float(lower)
-                    if not 0 <= lower <= 100:
-                        raise ValueError("lower must be 0-100")
+                        response = handle_command(command)
 
-                move_hand(upper, lower)
+                        client.sendall(
+                            (response + "\n").encode("utf-8")
+                        )
 
-                self.send_json(200, {
-                    "ok": True,
-                    "position": last_position
-                })
+            print("Disconnected; PWM remains active", flush=True)
 
-            except Exception as error:
-                self.send_json(400, {
-                    "ok": False,
-                    "error": str(error)
-                })
-
-        elif self.path == "/hold":
-            # ไม่เปลี่ยน PWM: ค้างตำแหน่งล่าสุด
-            self.send_json(200, {
-                "ok": True,
-                "message": "Holding last position",
-                "position": last_position
-            })
-
-        else:
-            self.send_json(404, {"error": "Not found"})
-
-    def log_message(self, format, *args):
-        print("[HTTP]", format % args)
+    finally:
+        server.close()
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", SERVER_PORT), HandServer)
-
-    print("--------------------------------")
-    print("BIONIC HAND SERVER")
-    print("Port:", SERVER_PORT)
-    print("Upper servo: PCA9685 CH0")
-    print("Lower servo: PCA9685 CH1")
-    print("--------------------------------")
-
     try:
-        server.serve_forever()
-
+        main()
     except KeyboardInterrupt:
-        print("Server stopped")
-
-    finally:
-        pca.channels[UPPER_SERVO_CHANNEL].duty_cycle = 0
-        pca.channels[LOWER_SERVO_CHANNEL].duty_cycle = 0
-        pca.deinit()
-        server.server_close()
+        print("Stopped")
