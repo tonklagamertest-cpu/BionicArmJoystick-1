@@ -11,24 +11,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
-import kotlin.math.sqrt
-import kotlin.math.roundToInt
 
 private val SPP_UUID: UUID =
     UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -52,7 +50,7 @@ class MainActivity : ComponentActivity() {
             if (result.values.all { it }) {
                 loadPairedDevices()
             } else {
-                status = "กรุณาอนุญาต Bluetooth"
+                status = "กรุณาอนุญาต Bluetooth ในการตั้งค่าแอป"
             }
         }
 
@@ -60,18 +58,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            MaterialTheme {
-                JoystickScreen(
-                    status = status,
-                    devices = devices,
-                    selectedDevice = selectedDevice,
-                    onRefresh = { requestBluetoothPermission() },
-                    onSelect = { selectedDevice = it },
-                    onConnect = { connectBluetooth() },
-                    onDisconnect = { disconnectBluetooth() },
-                    onAngles = { sendAngles(it) }
-                )
-            }
+            TwoPoseScreen(
+                status = status,
+                devices = devices,
+                selectedDevice = selectedDevice,
+                onRefresh = { requestBluetoothPermission() },
+                onSelect = { selectedDevice = it },
+                onConnect = { connectBluetooth() },
+                onDisconnect = { disconnectBluetooth() },
+                onPose = { sendPose(it) }
+            )
         }
 
         requestBluetoothPermission()
@@ -90,22 +86,25 @@ class MainActivity : ComponentActivity() {
     @Suppress("MissingPermission")
     private fun loadPairedDevices() {
         try {
-            if (bluetoothAdapter == null) {
-                status = "โทรศัพท์ไม่รองรับ Bluetooth"
+            val adapter = bluetoothAdapter
+
+            if (adapter == null) {
+                status = "โทรศัพท์เครื่องนี้ไม่รองรับ Bluetooth"
                 return
             }
 
-            devices = bluetoothAdapter!!
-                .bondedDevices
+            devices = adapter.bondedDevices
                 .toList()
                 .sortedBy { it.name ?: it.address }
 
-            if (selectedDevice == null) {
+            if (selectedDevice == null ||
+                devices.none { it.address == selectedDevice?.address }
+            ) {
                 selectedDevice = devices.firstOrNull()
             }
 
             status = if (devices.isEmpty()) {
-                "ยังไม่มีอุปกรณ์ Pair กับ Raspberry Pi ก่อน"
+                "ยังไม่มีอุปกรณ์ Pair — กรุณา Pair กับ Raspberry Pi ก่อน"
             } else {
                 "พบอุปกรณ์ที่ Pair แล้ว ${devices.size} เครื่อง"
             }
@@ -116,17 +115,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Suppress("MissingPermission")
-    private fun safeDeviceName(device: BluetoothDevice): String {
-        return try {
-            device.name ?: "Bluetooth Device"
-        } catch (e: Exception) {
-            "Bluetooth Device"
-        }
-    }
-
-    @Suppress("MissingPermission")
     private fun connectBluetooth() {
-
         val device = selectedDevice
 
         if (device == null) {
@@ -135,10 +124,15 @@ class MainActivity : ComponentActivity() {
         }
 
         Thread {
+            var newSocket: BluetoothSocket? = null
+
             try {
                 bluetoothSocket?.close()
+                bluetoothSocket = null
 
-                val newSocket =
+                bluetoothAdapter?.cancelDiscovery()
+
+                newSocket =
                     device.createRfcommSocketToServiceRecord(SPP_UUID)
 
                 runOnUiThread {
@@ -148,16 +142,21 @@ class MainActivity : ComponentActivity() {
                 newSocket.connect()
                 bluetoothSocket = newSocket
 
-                runOnUiThread {
-                    status = "เชื่อมต่อสำเร็จ: ${safeDeviceName(device)}"
+                val name = try {
+                    device.name ?: device.address
+                } catch (_: Exception) {
+                    device.address
                 }
 
-                sendAngles(intArrayOf(90, 90, 90, 90))
+                runOnUiThread {
+                    status = "เชื่อมต่อสำเร็จ: $name"
+                }
+
+                sendPose("OPEN")
 
             } catch (e: Exception) {
-
                 try {
-                    bluetoothSocket?.close()
+                    newSocket?.close()
                 } catch (_: Exception) {
                 }
 
@@ -170,22 +169,33 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun sendAngles(angles: IntArray) {
+    private fun sendPose(pose: String) {
+        val socket = bluetoothSocket
 
-        val socket = bluetoothSocket ?: return
+        if (socket == null || !socket.isConnected) {
+            status = "ยังไม่เชื่อมต่อ Bluetooth — เชื่อมต่อ Raspberry Pi ก่อน"
+            return
+        }
 
-        val safeAngles = angles.map { it.coerceIn(0, 180) }
-
-        val message = "S:${safeAngles.joinToString(",")}\n"
+        if (pose != "ILY" && pose != "OPEN") return
 
         Thread {
             try {
                 synchronized(socket) {
                     socket.outputStream.write(
-                        message.toByteArray(Charsets.UTF_8)
+                        "P:$pose\n".toByteArray(Charsets.UTF_8)
                     )
                     socket.outputStream.flush()
                 }
+
+                runOnUiThread {
+                    status = if (pose == "ILY") {
+                        "ส่งคำสั่งท่า I LOVE YOU แล้ว"
+                    } else {
+                        "ส่งคำสั่งปล่อยมือแล้ว"
+                    }
+                }
+
             } catch (e: Exception) {
                 runOnUiThread {
                     status = "Bluetooth หลุด: ${e.message}"
@@ -196,7 +206,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun disconnectBluetooth() {
-
         try {
             bluetoothSocket?.close()
         } catch (_: Exception) {
@@ -213,7 +222,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JoystickScreen(
+private fun TwoPoseScreen(
     status: String,
     devices: List<BluetoothDevice>,
     selectedDevice: BluetoothDevice?,
@@ -221,282 +230,272 @@ private fun JoystickScreen(
     onSelect: (BluetoothDevice) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    onAngles: (IntArray) -> Unit
+    onPose: (String) -> Unit
 ) {
+    val connected = status.startsWith("เชื่อมต่อสำเร็จ") ||
+        status.startsWith("ส่งคำสั่ง")
 
-    var base by remember { mutableIntStateOf(90) }
-    var shoulder by remember { mutableIntStateOf(90) }
-    var elbow by remember { mutableIntStateOf(90) }
-    var grip by remember { mutableIntStateOf(90) }
+    val bg = Color(0xFF0A1220)
+    val panel = Color(0xFF17263B)
+    val muted = Color(0xFF9FB0C7)
 
-    fun sendCurrentAngles() {
-        onAngles(
-            intArrayOf(base, shoulder, elbow, grip)
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF38BDF8),
+            background = bg,
+            surface = panel,
+            onSurface = Color.White
         )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-
-        Text(
-            "BIONIC ARM",
-            fontSize = 28.sp,
-            color = Color(0xFF2563EB)
-        )
-
-        Text(
-            "Bluetooth Joystick • Raspberry Pi 4",
-            color = Color.Gray
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        Text(
-            "สถานะ: $status",
-            style = MaterialTheme.typography.bodyMedium
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bg)
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
-            Button(onClick = onRefresh) {
-                Text("ค้นหาอุปกรณ์")
-            }
-
-            Spacer(Modifier.width(6.dp))
-
-            Button(onClick = onConnect) {
-                Text("เชื่อมต่อ")
-            }
-
-            Spacer(Modifier.width(6.dp))
-
-            OutlinedButton(onClick = onDisconnect) {
-                Text("ตัด")
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text("อุปกรณ์ Bluetooth ที่ Pair แล้ว")
-
-        devices.forEach { device ->
-
-            val deviceName = try {
-                "${device.name ?: "Bluetooth"} (${device.address})"
-            } catch (_: Exception) {
-                "Bluetooth Device"
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                RadioButton(
-                    selected = selectedDevice == device,
-                    onClick = { onSelect(device) }
+            Column {
+                Text(
+                    "BIONIC HAND",
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
 
                 Text(
-                    deviceName,
-                    fontSize = 12.sp
+                    "TWO-POSE CONTROL  •  RASPBERRY PI 4",
+                    color = muted,
+                    fontSize = 10.sp
                 )
             }
-        }
 
-        if (devices.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = panel
+                ),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(10.dp),
+                            shape = RoundedCornerShape(50),
+                            color = if (connected) {
+                                Color(0xFF22C55E)
+                            } else {
+                                Color(0xFFF59E0B)
+                            }
+                        ) {}
+
+                        Spacer(Modifier.width(9.dp))
+
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (connected) {
+                                    "BLUETOOTH CONNECTED"
+                                } else {
+                                    "BLUETOOTH DISCONNECTED"
+                                },
+                                color = if (connected) {
+                                    Color(0xFF86EFAC)
+                                } else {
+                                    Color(0xFFFCD34D)
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Text(
+                                status,
+                                color = muted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    if (devices.isNotEmpty()) {
+                        Text(
+                            "เลือก Raspberry Pi ที่ Pair ไว้",
+                            color = muted,
+                            fontSize = 12.sp
+                        )
+
+                        devices.forEach { device ->
+                            val deviceName = try {
+                                device.name ?: "Bluetooth device"
+                            } catch (_: Exception) {
+                                "Bluetooth device"
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedDevice?.address ==
+                                        device.address,
+                                    onClick = { onSelect(device) }
+                                )
+
+                                Text(
+                                    "$deviceName (${device.address})",
+                                    color = Color.White,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+
+                    } else {
+                        Text(
+                            "ยังไม่พบอุปกรณ์ที่ Pair ไว้ ให้ Pair มือถือกับ Raspberry Pi ใน Settings > Bluetooth ก่อน",
+                            color = muted,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("รีเฟรช")
+                        }
+
+                        Button(
+                            onClick = onConnect,
+                            modifier = Modifier.weight(1f),
+                            enabled = !connected
+                        ) {
+                            Text("เชื่อมต่อ")
+                        }
+
+                        OutlinedButton(
+                            onClick = onDisconnect,
+                            enabled = connected
+                        ) {
+                            Text("ตัด")
+                        }
+                    }
+                }
+            }
+
             Text(
-                "กรุณา Pair Raspberry Pi ใน Settings > Bluetooth",
-                color = Color.Red
+                "เลือกท่าที่ต้องการ",
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "แตะรูปเพียงครั้งเดียว ไม่ต้องลากหรือเลื่อนนิ้ว",
+                color = muted,
+                fontSize = 12.sp
+            )
+
+            PoseCard(
+                emoji = "🤟",
+                title = "I LOVE YOU",
+                subtitle = "งอนิ้วกลางและนิ้วนาง",
+                hint = "แตะเพื่อสั่งทำท่า",
+                accent = Color(0xFF0E7490),
+                onClick = { onPose("ILY") }
+            )
+
+            PoseCard(
+                emoji = "✋",
+                title = "ปล่อยมือ",
+                subtitle = "คืนตำแหน่งและยกนิ้วขึ้น",
+                hint = "แตะเพื่อสั่งปล่อยมือ",
+                accent = Color(0xFF166534),
+                onClick = { onPose("OPEN") }
+            )
+
+            Text(
+                "คำสั่ง Bluetooth: P:ILY และ P:OPEN  •  Bluetooth Classic SPP",
+                color = muted,
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
             )
         }
-
-        HorizontalDivider(
-            Modifier.padding(vertical = 16.dp)
-        )
-
-        Text(
-            "จอยซ้าย: ฐานและไหล่",
-            style = MaterialTheme.typography.titleMedium
-        )
-
-        JoystickPad { x, y ->
-
-            base = (90 + x * 90)
-                .roundToInt()
-                .coerceIn(0, 180)
-
-            shoulder = (90 - y * 90)
-                .roundToInt()
-                .coerceIn(0, 180)
-
-            sendCurrentAngles()
-        }
-
-        Text("ฐาน: $base°")
-        Text("ไหล่: $shoulder°")
-
-        Spacer(Modifier.height(16.dp))
-
-        Text(
-            "จอยขวา: ข้อศอกและกริปเปอร์",
-            style = MaterialTheme.typography.titleMedium
-        )
-
-        JoystickPad { x, y ->
-
-            elbow = (90 - y * 90)
-                .roundToInt()
-                .coerceIn(0, 180)
-
-            grip = (90 + x * 90)
-                .roundToInt()
-                .coerceIn(0, 180)
-
-            sendCurrentAngles()
-        }
-
-        Text("ข้อศอก: $elbow°")
-        Text("กริปเปอร์: $grip°")
-
-        Spacer(Modifier.height(16.dp))
-
-        Button(
-            onClick = {
-                base = 90
-                shoulder = 90
-                elbow = 90
-                grip = 90
-                sendCurrentAngles()
-            }
-        ) {
-            Text("กลับตำแหน่งกลาง 90°")
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "Bluetooth Classic SPP",
-            color = Color.Gray,
-            fontSize = 12.sp
-        )
-
-        Text(
-            "คำสั่ง: S:ฐาน,ไหล่,ข้อศอก,กริปเปอร์",
-            color = Color.Gray,
-            fontSize = 11.sp
-        )
     }
 }
 
 @Composable
-private fun JoystickPad(
-    onMove: (Float, Float) -> Unit
+private fun PoseCard(
+    emoji: String,
+    title: String,
+    subtitle: String,
+    hint: String,
+    accent: Color,
+    onClick: () -> Unit
 ) {
-
-    var knob by remember {
-        mutableStateOf(Offset.Zero)
-    }
-
-    Canvas(
+    Card(
         modifier = Modifier
-            .size(220.dp)
-            .padding(8.dp)
-            .pointerInput(Unit) {
-
-                detectDragGestures(
-
-                    onDragEnd = {
-                        knob = Offset.Zero
-                        onMove(0f, 0f)
-                    },
-
-                    onDragCancel = {
-                        knob = Offset.Zero
-                        onMove(0f, 0f)
-                    }
-
-                ) { change, _ ->
-
-                    val radius =
-                        minOf(size.width, size.height).toFloat() * 0.36f
-
-                    val center = Offset(
-                        size.width / 2f,
-                        size.height / 2f
-                    )
-
-                    val position = change.position - center
-
-                    val distance = sqrt(
-                        position.x * position.x +
-                        position.y * position.y
-                    )
-
-                    val limited = if (distance > radius && distance > 0f) {
-                        position * (radius / distance)
-                    } else {
-                        position
-                    }
-
-                    knob = limited
-
-                    onMove(
-                        (limited.x / radius).coerceIn(-1f, 1f),
-                        (limited.y / radius).coerceIn(-1f, 1f)
-                    )
-
-                    change.consume()
-                }
-            }
+            .fillMaxWidth()
+            .height(176.dp)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = accent
+        ),
+        shape = RoundedCornerShape(22.dp),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 5.dp
+        )
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(emoji, fontSize = 66.sp)
 
-        val center = Offset(
-            size.width / 2f,
-            size.height / 2f
-        )
+            Spacer(Modifier.width(18.dp))
 
-        val radius = minOf(size.width, size.height) * 0.42f
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
 
-        drawCircle(
-            color = Color(0xFFE2E8F0),
-            radius = radius,
-            center = center
-        )
+                Text(
+                    subtitle,
+                    color = Color.White,
+                    fontSize = 13.sp
+                )
 
-        drawCircle(
-            color = Color(0xFF94A3B8),
-            radius = radius,
-            center = center,
-            style = Stroke(width = 3f)
-        )
+                Text(
+                    hint,
+                    color = Color(0xFFE0F2FE),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
 
-        drawLine(
-            Color.LightGray,
-            Offset(center.x - radius, center.y),
-            Offset(center.x + radius, center.y),
-            2f
-        )
-
-        drawLine(
-            Color.LightGray,
-            Offset(center.x, center.y - radius),
-            Offset(center.x, center.y + radius),
-            2f
-        )
-
-        drawCircle(
-            color = Color(0xFF2563EB),
-            radius = size.minDimension * 0.14f,
-            center = center + knob
-        )
+            Text(
+                "›",
+                color = Color.White,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Light
+            )
+        }
     }
 }
