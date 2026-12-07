@@ -195,4 +195,3 @@ if __name__ == "__main__":
         pca.channels[LOWER_SERVO_CHANNEL].duty_cycle = 0
         pca.deinit()
         server.server_close()
-
