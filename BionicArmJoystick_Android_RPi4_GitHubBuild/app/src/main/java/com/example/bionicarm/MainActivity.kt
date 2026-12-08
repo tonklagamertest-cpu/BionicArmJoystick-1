@@ -47,7 +47,6 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { result ->
-
             if (result.values.all { it }) {
                 loadPairedDevices()
             } else {
@@ -88,14 +87,11 @@ class MainActivity : ComponentActivity() {
     private fun requestBluetoothPermission() {
 
         val permissions = if (Build.VERSION.SDK_INT >= 31) {
-
             arrayOf(
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_SCAN
             )
-
         } else {
-
             arrayOf(
                 Manifest.permission.BLUETOOTH
             )
@@ -109,7 +105,6 @@ class MainActivity : ComponentActivity() {
     private fun loadPairedDevices() {
 
         try {
-
             val adapter = bluetoothAdapter
 
             if (adapter == null) {
@@ -131,16 +126,12 @@ class MainActivity : ComponentActivity() {
             }
 
             status = if (devices.isEmpty()) {
-
                 "ยังไม่มีอุปกรณ์ Pair กรุณา Pair กับ Raspberry Pi ก่อน"
-
             } else {
-
                 "พบอุปกรณ์ที่ Pair แล้ว ${devices.size} เครื่อง"
             }
 
         } catch (e: Exception) {
-
             status = "Bluetooth Error: ${e.message}"
         }
     }
@@ -161,7 +152,6 @@ class MainActivity : ComponentActivity() {
             var newSocket: BluetoothSocket? = null
 
             try {
-
                 bluetoothSocket?.close()
                 bluetoothSocket = null
 
@@ -175,7 +165,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 newSocket.connect()
-
                 bluetoothSocket = newSocket
 
                 val name = try {
@@ -188,7 +177,7 @@ class MainActivity : ComponentActivity() {
                     status = "เชื่อมต่อสำเร็จ: $name"
                 }
 
-                sendPose("OPEN")
+                // ไม่ส่งคำสั่งให้เซอร์โวขยับอัตโนมัติ
 
             } catch (e: Exception) {
 
@@ -207,23 +196,22 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    // ส่งคำสั่งท่ามือ
+    // ส่งคำสั่งควบคุมเซอร์โวแยกกัน
     private fun sendPose(pose: String) {
 
         val socket = bluetoothSocket
 
         if (socket == null || !socket.isConnected) {
-
             status = "ยังไม่เชื่อมต่อ Bluetooth กรุณาเชื่อมต่อ Raspberry Pi ก่อน"
             return
         }
 
-        if (pose != "ILY" && pose != "OPEN") return
+        // อนุญาตเฉพาะ UPPER และ LOWER
+        if (pose != "UPPER" && pose != "LOWER") return
 
         Thread {
 
             try {
-
                 synchronized(socket) {
 
                     socket.outputStream.write(
@@ -234,21 +222,16 @@ class MainActivity : ComponentActivity() {
                 }
 
                 runOnUiThread {
-
-                    status = if (pose == "ILY") {
-
-                        "ส่งคำสั่งท่า I LOVE YOU แล้ว"
-
+                    status = if (pose == "UPPER") {
+                        "ส่งคำสั่ง UPPER แล้ว"
                     } else {
-
-                        "ส่งคำสั่งปล่อยมือแล้ว"
+                        "ส่งคำสั่ง LOWER แล้ว"
                     }
                 }
 
             } catch (e: Exception) {
 
                 runOnUiThread {
-
                     status = "Bluetooth หลุด: ${e.message}"
                     disconnectBluetooth()
                 }
@@ -266,14 +249,11 @@ class MainActivity : ComponentActivity() {
         }
 
         bluetoothSocket = null
-
         status = "ตัดการเชื่อมต่อแล้ว"
     }
 
     override fun onDestroy() {
-
         disconnectBluetooth()
-
         super.onDestroy()
     }
 }
@@ -327,7 +307,7 @@ private fun TwoPoseScreen(
                 )
 
                 Text(
-                    "TWO-POSE CONTROL  •  RASPBERRY PI 4",
+                    "INDEPENDENT SERVO CONTROL • RASPBERRY PI 4",
                     color = muted,
                     fontSize = 10.sp
                 )
@@ -466,44 +446,44 @@ private fun TwoPoseScreen(
             }
 
             Text(
-                "เลือกท่าที่ต้องการ",
+                "ควบคุมเซอร์โวแยกกัน",
                 color = Color.White,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold
             )
 
             Text(
-                "แตะรูปเพียงครั้งเดียว ไม่ต้องลากหรือเลื่อนนิ้ว",
+                "แตะปุ่มที่ต้องการ แต่ละปุ่มควบคุมเซอร์โวเพียงตัวเดียว",
                 color = muted,
                 fontSize = 12.sp
             )
 
-            // ท่า I LOVE YOU
+            // UPPER: เซอร์โวตัวบน CH0
             PoseCard(
-                emoji = "🤟",
-                title = "I LOVE YOU",
-                subtitle = "งอนิ้วกลางและนิ้วนาง",
-                hint = "แตะเพื่อสั่งทำท่า",
+                emoji = "☝️",
+                title = "UPPER",
+                subtitle = "ควบคุมเซอร์โวตัวบน CH0",
+                hint = "แตะเพื่อขยับตัวบนเท่านั้น",
                 accent = Color(0xFF0E7490),
                 onClick = {
-                    onPose("ILY")
+                    onPose("UPPER")
                 }
             )
 
-            // ท่าปล่อยมือ
+            // LOWER: เซอร์โวตัวล่าง CH1
             PoseCard(
                 emoji = "✋",
-                title = "ปล่อยมือ",
-                subtitle = "คืนตำแหน่งและยกนิ้วขึ้น",
-                hint = "แตะเพื่อสั่งปล่อยมือ",
+                title = "LOWER",
+                subtitle = "ควบคุมเซอร์โวตัวล่าง CH1",
+                hint = "แตะเพื่อขยับตัวล่างเท่านั้น",
                 accent = Color(0xFF166534),
                 onClick = {
-                    onPose("OPEN")
+                    onPose("LOWER")
                 }
             )
 
             Text(
-                "คำสั่ง Bluetooth: P:ILY และ P:OPEN  •  Bluetooth Classic SPP",
+                "คำสั่ง Bluetooth: P:UPPER และ P:LOWER • Bluetooth Classic SPP",
                 color = muted,
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
