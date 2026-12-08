@@ -12,21 +12,22 @@ SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
 
 # PCA9685
 PWM_FREQUENCY = 50
-UPPER_CHANNEL = 0  # นิ้วกลาง + นิ้วนาง
-LOWER_CHANNEL = 1  # เอ็นทั้ง 5 นิ้ว
+UPPER_CHANNEL = 0
+LOWER_CHANNEL = 1
 
-# ค่าทดลองเบื้องต้น ต้องปรับเทียบกับกลไกจริง
+# Servo pulse range
 UPPER_MIN_US = 1400
 UPPER_MAX_US = 1600
 LOWER_MIN_US = 1400
 LOWER_MAX_US = 1600
 
+# Servo direction
 UPPER_REVERSE = False
 LOWER_REVERSE = False
 
-# เริ่มต้นที่ 100% ต้องปรับตามทิศและระยะดึงจริง
-ILY_POSITION = 100
-OPEN_POSITION = 100
+# ตำแหน่งเริ่มต้น (คงค่าเดิมไว้ก่อน)
+UPPER_POSITION = 100
+LOWER_POSITION = 100
 
 # เริ่มต้น PCA9685
 i2c = busio.I2C(board.SCL, board.SDA)
@@ -53,33 +54,34 @@ def set_servo(channel, percent, min_us, max_us, reverse=False):
 def handle_command(command):
     command = command.strip().upper()
 
-    if command == "P:ILY":
+    # ควบคุมเฉพาะเซอร์โวตัวบน CH0
+    if command == "P:UPPER":
         set_servo(
             UPPER_CHANNEL,
-            ILY_POSITION,
+            UPPER_POSITION,
             UPPER_MIN_US,
             UPPER_MAX_US,
             UPPER_REVERSE
         )
-        print("ILY: CH0 activated", flush=True)
-        return "OK:ILY"
+        print("UPPER: CH0 activated", flush=True)
+        return "OK:UPPER"
 
-    if command == "P:OPEN":
+    # ควบคุมเฉพาะเซอร์โวตัวล่าง CH1
+    if command == "P:LOWER":
         set_servo(
             LOWER_CHANNEL,
-            OPEN_POSITION,
+            LOWER_POSITION,
             LOWER_MIN_US,
             LOWER_MAX_US,
             LOWER_REVERSE
         )
-        print("OPEN: CH1 activated", flush=True)
-        return "OK:OPEN"
+        print("LOWER: CH1 activated", flush=True)
+        return "OK:LOWER"
 
     return "ERR:UNKNOWN"
 
 
 def main():
-    # ลงทะเบียน Bluetooth Serial Port service
     subprocess.run(
         ["sdptool", "add", "--channel",
          str(RFCOMM_CHANNEL), "SP"],
